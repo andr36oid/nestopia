@@ -26,6 +26,9 @@
 #define NST_VIDEO_FILTER_NTSC_H
 
 #include "../nes_ntsc/nes_ntsc.h"
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include "NstVideoNtscNeon.hpp"
+#endif
 
 namespace Nes
 {
@@ -78,6 +81,9 @@ namespace Nes
 
 				const Path path;
 				const Lut lut;
+				#if defined(__aarch64__) && defined(__ARM_NEON)
+				NtscNeon neon;
+				#endif
 			};
 		}
 	}

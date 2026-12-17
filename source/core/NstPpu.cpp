@@ -268,6 +268,7 @@ namespace Nes
 			oam.secondary = 0;
 			oam.corrupt = Oam::NO_CORRUPTION;
 			oam.visible = oam.output;
+			oam.counterDot = oam.nextDot = 0;
 			oam.mask = 0;
 			ResetOam2Address();
 
@@ -540,15 +541,12 @@ namespace Nes
 
 		void Ppu::ChrMem::ResetAccessor()
 		{
-			accessor.Set( this, &ChrMem::Access_Pattern );
+			customPattern = false;
 		}
 
 		void Ppu::NmtMem::ResetAccessors()
 		{
-			accessors[0].Set( this, &NmtMem::Access_Name_2000 );
-			accessors[1].Set( this, &NmtMem::Access_Name_2400 );
-			accessors[2].Set( this, &NmtMem::Access_Name_2800 );
-			accessors[3].Set( this, &NmtMem::Access_Name_2C00 );
+			customNames = false;
 		}
 
 		void Ppu::SetModel(const PpuModel m,const bool yuvConversion)
@@ -728,44 +726,26 @@ namespace Nes
 			);
 		}
 
-		NES_ACCESSOR(Ppu::ChrMem,Pattern)
-		{
-			return Peek( address );
-		}
-
-		NES_ACCESSOR(Ppu::NmtMem,Name_2000)
-		{
-			return (*this)[0][address];
-		}
-
-		NES_ACCESSOR(Ppu::NmtMem,Name_2400)
-		{
-			return (*this)[1][address];
-		}
-
-		NES_ACCESSOR(Ppu::NmtMem,Name_2800)
-		{
-			return (*this)[2][address];
-		}
-
-		NES_ACCESSOR(Ppu::NmtMem,Name_2C00)
-		{
-			return (*this)[3][address];
-		}
-
+		// Read the current page directly only with the default mapping.
+		// A mapper-installed accessor may also switch banks on a read.
 		NST_FORCE_INLINE uint Ppu::Chr::FetchPattern(uint address) const
 		{
-			return accessor.Fetch( address & 0x1FFF );
+			address &= 0x1FFF;
+			return customPattern ? accessor.Fetch( address ) : Peek( address );
 		}
 
 		NST_FORCE_INLINE uint Ppu::Nmt::FetchName(uint address) const
 		{
-			return accessors[address >> 10 & 0x3].Fetch( address & 0x3FF );
+			const uint page = address >> 10 & 0x3;
+			const uint offset = address & 0x3FF;
+			return customNames ? accessors[page].Fetch( offset ) : (*this)[page][offset];
 		}
 
 		NST_FORCE_INLINE uint Ppu::Nmt::FetchAttribute(uint address) const
 		{
-			return accessors[address >> 10 & 0x3].Fetch( 0x3C0 | (address & 0x03F) );
+			const uint page = address >> 10 & 0x3;
+			const uint offset = 0x3C0 | (address & 0x03F);
+			return customNames ? accessors[page].Fetch( offset ) : (*this)[page][offset];
 		}
 
 		/* The address is issued over two dots. This is the first: the low eight
@@ -2015,39 +1995,56 @@ namespace Nes
 			while (buffer != oam.buffered);
 		}
 
-		NST_FORCE_INLINE void Ppu::RenderPixel()
+		// Between active sprites only the X counters change. Keep their
+		// values at counterDot until the next unit can shift. Sprite fetches
+		// happen after dot 255, by which time all counters are current again.
+		NST_NO_INLINE uint Ppu::RenderSprites(uint pixel,const uint dot)
 		{
-			uint pixel = tiles.pixels[(cycles.hClock++ + scroll.xFine) & 15] & tiles.mask;
-			uint taken = 0;
+			const uint elapsed = dot - oam.counterDot;
+			uint next = 256;
+			bool taken = false;
 
-			/* Every unit steps every dot, so the loop cannot stop at the first
-			 * one that draws: a counter still running has to run whether or not
-			 * a nearer sprite already won the pixel.
-			*/
 			for (Oam::Output* NST_RESTRICT sprite=oam.output, *const end=oam.visible; sprite != end; ++sprite)
 			{
-				if (sprite->counter)
+				if (sprite->counter > elapsed)
 				{
-					--sprite->counter;
+					next = NST_MIN(next,oam.counterDot + sprite->counter);
+					sprite->counter -= elapsed + 1;
 					continue;
 				}
 
+				sprite->counter = 0;
 				if (sprite->shift == 8)
 					continue;
 
+				// Even masked and lower-priority units keep shifting.
 				const uint x = sprite->pixels[sprite->shift++] & oam.mask;
+				if (sprite->shift != 8)
+					next = dot + 1;
 
 				if (x && !taken)
 				{
-					taken = 1;
+					taken = true;
 
-					if (pixel & sprite->zero)
+					if (dot != 255 && (pixel & sprite->zero))
 						regs.status |= Regs::STATUS_SP_ZERO_HIT;
 
 					if (!(pixel & sprite->behind))
 						pixel = sprite->palette + x;
 				}
 			}
+
+			oam.counterDot = dot + 1;
+			oam.nextDot = next;
+			return pixel;
+		}
+
+		NST_FORCE_INLINE void Ppu::RenderPixel()
+		{
+			const uint dot = cycles.hClock++;
+			uint pixel = tiles.pixels[(dot + scroll.xFine) & 15] & tiles.mask;
+			if (dot >= oam.nextDot)
+				pixel = RenderSprites(pixel,dot);
 
 			Video::Screen::Pixel* const NST_RESTRICT target = output.target++;
 			*target = output.palette[pixel];
@@ -2056,31 +2053,8 @@ namespace Nes
 		NST_SINGLE_CALL void Ppu::RenderPixel255()
 		{
 			cycles.hClock = 256;
-			uint pixel = tiles.pixels[(255 + scroll.xFine) & 15] & tiles.mask;
-
-			uint taken = 0;
-
-			for (Oam::Output* NST_RESTRICT sprite=oam.output, *const end=oam.visible; sprite != end; ++sprite)
-			{
-				if (sprite->counter)
-				{
-					--sprite->counter;
-					continue;
-				}
-
-				if (sprite->shift == 8)
-					continue;
-
-				const uint x = sprite->pixels[sprite->shift++] & oam.mask;
-
-				if (x && !taken)
-				{
-					taken = 1;
-
-					if (!(pixel & sprite->behind))
-						pixel = sprite->palette + x;
-				}
-			}
+			const uint pixel = RenderSprites(tiles.pixels[(255 + scroll.xFine) & 15] & tiles.mask,255);
+			oam.counterDot = oam.nextDot = 0;
 
 			Video::Screen::Pixel* const NST_RESTRICT target = output.target++;
 			*target = output.palette[pixel];
@@ -3916,8 +3890,13 @@ namespace Nes
 						 * the shifting that stops - so a brief blank in the middle of
 						 * a line still leaves a sprite drawn at its own X.
 						*/
+						// Include any pending dots before blanking started.
+						const uint elapsed = hClock - oam.counterDot;
 						for (Oam::Output* NST_RESTRICT s=oam.output; s != oam.visible; ++s)
-							s->counter = (s->counter > hClock - i) ? (s->counter - (hClock - i)) : 0;
+							s->counter = (s->counter > elapsed) ? (s->counter - elapsed) : 0;
+
+						oam.counterDot = (hClock == 256) ? 0 : hClock;
+						oam.nextDot = 0;
 
 						cycles.hClock = hClock;
 						tiles.index = (hClock - 1) & 8;

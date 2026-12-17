@@ -50,6 +50,20 @@ namespace Nes
 
 				phase &= lut.noFieldMerging;
 
+				#if defined(__aarch64__) && defined(__ARM_NEON)
+				if (BITS == 32)
+				{
+					for (uint y=0; y < HEIGHT; ++y)
+					{
+						neon.BlitRow(src,reinterpret_cast<dword*>(dst),NTSC_WIDTH/7-1,phase,bgcolor);
+						src += Screen::WIDTH;
+						dst = reinterpret_cast<Pixel*>(reinterpret_cast<byte*>(dst) + output.pitch);
+						phase = (phase + 1) % 3;
+					}
+					return;
+				}
+				#endif
+
 				for (uint y=HEIGHT; y; --y)
 				{
 					NES_NTSC_BEGIN_ROW( &lut, phase, bgcolor, bgcolor, *src++ );
@@ -186,6 +200,10 @@ namespace Nes
 			path   (GetPath(state,lut)),
 			lut    (palette,sharpness,resolution,bleed,artifacts,fringing,fieldMerging)
 			{
+				#if defined(__aarch64__) && defined(__ARM_NEON)
+				if (state.bits.count == 32)
+					neon.Init(lut);
+				#endif
 			}
 		}
 	}

@@ -78,11 +78,10 @@ namespace Nes
 
 			class ChrMem : public Memory<SIZE_8K,SIZE_1K,2>
 			{
-				NES_DECL_ACCESSOR( Pattern );
-
 			protected:
 
 				Io::Accessor accessor;
+				bool customPattern;
 
 			public:
 
@@ -92,19 +91,16 @@ namespace Nes
 				void SetAccessor(T t,U u)
 				{
 					accessor.Set( t, u );
+					customPattern = true;
 				}
 			};
 
 			class NmtMem : public Memory<SIZE_4K,SIZE_1K,2>
 			{
-				NES_DECL_ACCESSOR( Name_2000 );
-				NES_DECL_ACCESSOR( Name_2400 );
-				NES_DECL_ACCESSOR( Name_2800 );
-				NES_DECL_ACCESSOR( Name_2C00 );
-
 			protected:
 
 				Io::Accessor accessors[4];
+				bool customNames;
 
 			public:
 
@@ -117,6 +113,7 @@ namespace Nes
 					accessors[1].Set( t, v );
 					accessors[2].Set( t, w );
 					accessors[3].Set( t, x );
+					customNames = true;
 				}
 			};
 
@@ -219,6 +216,7 @@ namespace Nes
 			NST_FORCE_INLINE  void FetchOam2Object(byte* NST_RESTRICT) const;
 			NST_SINGLE_CALL void PreLoadTiles();
 			NST_SINGLE_CALL void LoadTiles();
+			NST_NO_INLINE uint RenderSprites(uint,uint);
 			NST_FORCE_INLINE void RenderPixel();
 			NST_SINGLE_CALL void RenderPixel255();
 			NST_NO_INLINE void Run();
@@ -361,6 +359,8 @@ namespace Nes
 
 				const byte* limit;
 				Output* visible;
+				uint counterDot;
+				uint nextDot;
 				Phase phase;
 				uint latch;
 				uint index;
