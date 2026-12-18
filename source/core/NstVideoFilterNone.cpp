@@ -22,6 +22,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////////////////
 
+#include <cstring>
 #include "NstCore.hpp"
 #include "NstVideoRenderer.hpp"
 #include "NstVideoFilterNone.hpp"
@@ -37,6 +38,28 @@ namespace Nes
 			{
 				const Input::Pixel* NST_RESTRICT src = input.pixels;
 				T* NST_RESTRICT dst = static_cast<T*>(output.pixels);
+
+#if defined(__aarch64__)
+				if (sizeof(T) == sizeof(dword))
+				{
+					// Expand the full surface before the frontend crops it.
+					// Expose independent lookups to the in-order core.
+					uint i = 0;
+					for (; i + 8 <= PIXELS; i += 8)
+					{
+						T colors[8];
+						for (uint j = 0; j < 8; ++j)
+							colors[j] = input.palette[src[i+j]];
+
+						std::memcpy( dst+i, colors, sizeof(colors) );
+					}
+
+					for (; i < PIXELS; ++i)
+						dst[i] = input.palette[src[i]];
+
+					return;
+				}
+#endif
 
 				for (uint prefetched=*src++, i=PIXELS; i; --i)
 				{
