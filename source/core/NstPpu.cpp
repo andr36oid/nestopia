@@ -263,7 +263,7 @@ namespace Nes
 			oam.address = 0;
 			oam.latch = 0;
 			oam.spriteZeroInLine = false;
-			oam.phase = &Ppu::EvaluateSpritesPhase0;
+			oam.phase = Oam::CLEAR;
 			oam.buffered = oam.buffer;
 			oam.secondary = 0;
 			oam.corrupt = Oam::NO_CORRUPTION;
@@ -1685,14 +1685,32 @@ namespace Nes
 			if (cycles.hClock < 64)
 				oam.buffer[cycles.hClock >> 1] = 0xFF;
 
-			(*this.*oam.phase)();
+			// Keep the common Y test and the final dummy reads in the
+			// dot loop. All phases still run once per odd rendering dot.
+			if (oam.phase == Oam::Y)
+				EvaluateSpritesPhase1();
+			else if (oam.phase == Oam::DONE)
+				EvaluateSpritesPhase9();
+			else if (oam.phase != Oam::CLEAR)
+				EvaluateSpritesOther();
 		}
 
-		void Ppu::EvaluateSpritesPhase0()
+		NST_NO_INLINE void Ppu::EvaluateSpritesOther()
 		{
+			switch (oam.phase)
+			{
+				case Oam::TILE:     EvaluateSpritesPhase2(); break;
+				case Oam::ATTR:     EvaluateSpritesPhase3(); break;
+				case Oam::X:        EvaluateSpritesPhase4(); break;
+				case Oam::OVERFLOW: EvaluateSpritesPhase5(); break;
+				case Oam::SKIP1:    EvaluateSpritesPhase6(); break;
+				case Oam::SKIP2:    EvaluateSpritesPhase7(); break;
+				case Oam::SKIP3:    EvaluateSpritesPhase8(); break;
+				default: break;
+			}
 		}
 
-		void Ppu::EvaluateSpritesPhase1()
+		NST_FORCE_INLINE void Ppu::EvaluateSpritesPhase1()
 		{
 			oam.index++;
 
@@ -1719,13 +1737,13 @@ namespace Nes
 				else
 				{
 					oam.address = 0;
-					oam.phase = &Ppu::EvaluateSpritesPhase9;
+					oam.phase = Oam::DONE;
 				}
 			}
 			else
 			{
 				oam.address = (oam.address + 1) & 0xFF;
-				oam.phase = &Ppu::EvaluateSpritesPhase2;
+				oam.phase = Oam::TILE;
 				oam.buffered[0] = oam.latch;
 				StepOam2Address(1);
 			}
@@ -1734,7 +1752,7 @@ namespace Nes
 		void Ppu::EvaluateSpritesPhase2()
 		{
 			oam.address = (oam.address + 1) & 0xFF;
-			oam.phase = &Ppu::EvaluateSpritesPhase3;
+			oam.phase = Oam::ATTR;
 			oam.buffered[1] = oam.latch;
 			StepOam2Address(1);
 		}
@@ -1742,7 +1760,7 @@ namespace Nes
 		void Ppu::EvaluateSpritesPhase3()
 		{
 			oam.address = (oam.address + 1) & 0xFF;
-			oam.phase = &Ppu::EvaluateSpritesPhase4;
+			oam.phase = Oam::X;
 			oam.buffered[2] = oam.latch;
 			StepOam2Address(1);
 		}
@@ -1762,7 +1780,7 @@ namespace Nes
 
 			if (oam.index != 64)
 			{
-				oam.phase = (oam.buffered != oam.limit ? &Ppu::EvaluateSpritesPhase1 : &Ppu::EvaluateSpritesPhase5);
+				oam.phase = (oam.buffered != oam.limit ? Oam::Y : Oam::OVERFLOW);
 
 				if (oam.index == 1)
 					oam.spriteZeroInLine = true;
@@ -1779,7 +1797,7 @@ namespace Nes
 			else
 			{
 				oam.address = 0;
-				oam.phase = &Ppu::EvaluateSpritesPhase9;
+				oam.phase = Oam::DONE;
 			}
 		}
 
@@ -1800,13 +1818,13 @@ namespace Nes
 
 				if (oam.address <= 5)
 				{
-					oam.phase = &Ppu::EvaluateSpritesPhase9;
+					oam.phase = Oam::DONE;
 					oam.address &= 0xFC;
 				}
 			}
 			else
 			{
-				oam.phase = &Ppu::EvaluateSpritesPhase6;
+				oam.phase = Oam::SKIP1;
 				oam.address = (oam.address + 1) & 0xFF;
 				regs.status |= Regs::STATUS_SP_OVERFLOW;
 			}
@@ -1816,7 +1834,7 @@ namespace Nes
 
 		void Ppu::EvaluateSpritesPhase6()
 		{
-			oam.phase = &Ppu::EvaluateSpritesPhase7;
+			oam.phase = Oam::SKIP2;
 			oam.address = (oam.address + 1) & 0xFF;
 
 			ReadSecondaryOam();
@@ -1824,7 +1842,7 @@ namespace Nes
 
 		void Ppu::EvaluateSpritesPhase7()
 		{
-			oam.phase = &Ppu::EvaluateSpritesPhase8;
+			oam.phase = Oam::SKIP3;
 			oam.address = (oam.address + 1) & 0xFF;
 
 			ReadSecondaryOam();
@@ -1838,7 +1856,7 @@ namespace Nes
 		*/
 		void Ppu::EvaluateSpritesPhase8()
 		{
-			oam.phase = &Ppu::EvaluateSpritesPhase9;
+			oam.phase = Oam::DONE;
 
 			if (scanline - oam.latch < oam.height)
 				oam.address = (oam.address + 4) & 0xFF;
@@ -1848,7 +1866,7 @@ namespace Nes
 			ReadSecondaryOam();
 		}
 
-		void Ppu::EvaluateSpritesPhase9()
+		NST_FORCE_INLINE void Ppu::EvaluateSpritesPhase9()
 		{
 			ReadSecondaryOam();
 			oam.address = (oam.address + 4) & 0xFF;
@@ -2818,7 +2836,7 @@ namespace Nes
 						NST_VERIFY( regs.oam == 0 );
 						ResetOam2Address();
 						oam.address = regs.oam;
-						oam.phase = &Ppu::EvaluateSpritesPhase1;
+						oam.phase = Oam::Y;
 						oam.latch = 0xFF;
 
 						/* Dots 1-64 clear secondary OAM. This happens on a
@@ -3023,7 +3041,7 @@ namespace Nes
 						oam.latch = oam.buffer[oam.oam2Address];
 						oam.buffered = oam.buffer;
 						oam.index = 0;
-						oam.phase = &Ppu::EvaluateSpritesPhase0;
+						oam.phase = Oam::CLEAR;
 
 						/* The sprite fetch holds OAMADDR at zero, so a write to
 						 * $2003 only misaligns the one line that follows it and
@@ -4010,7 +4028,7 @@ namespace Nes
 
 						oam.buffered = oam.buffer;
 						oam.index = 0;
-						oam.phase = &Ppu::EvaluateSpritesPhase0;
+						oam.phase = Oam::CLEAR;
 
 						if (cycles.count <= 321)
 							break;

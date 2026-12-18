@@ -496,7 +496,6 @@ namespace Nes
 			void PokeBus(uint,uint);
 
 			static dword logged;
-			static void (Cpu::*const opcodes[0x100])();
 			static const byte writeClocks[0x100];
 
 		public:

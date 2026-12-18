@@ -186,8 +186,8 @@ namespace Nes
 			NST_FORCE_INLINE void EvaluateSpritesOdd();
 			NST_FORCE_INLINE void ReadSecondaryOam();
 
-			void EvaluateSpritesPhase0();
-			void EvaluateSpritesPhase1();
+			NST_NO_INLINE void EvaluateSpritesOther();
+			NST_FORCE_INLINE void EvaluateSpritesPhase1();
 			void EvaluateSpritesPhase2();
 			void EvaluateSpritesPhase3();
 			void EvaluateSpritesPhase4();
@@ -195,7 +195,7 @@ namespace Nes
 			void EvaluateSpritesPhase6();
 			void EvaluateSpritesPhase7();
 			void EvaluateSpritesPhase8();
-			void EvaluateSpritesPhase9();
+			NST_FORCE_INLINE void EvaluateSpritesPhase9();
 
 			void Reset(bool,bool,bool);
 			void Update(Cycle,uint=0);
@@ -355,7 +355,10 @@ namespace Nes
 					byte pixels[8];
 				};
 
-				typedef void (Ppu::*Phase)();
+				enum Phase
+				{
+					CLEAR, Y, TILE, ATTR, X, OVERFLOW, SKIP1, SKIP2, SKIP3, DONE
+				};
 
 				const byte* limit;
 				Output* visible;
